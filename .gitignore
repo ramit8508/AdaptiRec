@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+
+# Local dataset artifacts (keep local, do not track in git)
+files/archive/
+files/archive.zip

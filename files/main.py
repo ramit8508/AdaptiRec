@@ -29,12 +29,208 @@ import pandas as pd
 import scipy.sparse as sp
 import torch
 import os
+import argparse
+from pathlib import Path
 
 from data_preprocessing import preprocess
 from als_mf import ALSMatrixFactorization
 from cf_cbf import UserBasedCF, ContentBasedFilter
 from neural_aggregator import AdaptiRec, AdaptiRecTrainer
 from evaluation import MMRReRanker, AdaptiRecEvaluator
+
+
+def _read_tabular(path: Path) -> pd.DataFrame:
+    """Read CSV/Parquet/JSON/JSONL files into a dataframe."""
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        return pd.read_csv(path)
+    if suffix == ".parquet":
+        return pd.read_parquet(path)
+    if suffix in {".json", ".jsonl"}:
+        try:
+            return pd.read_json(path, lines=True)
+        except ValueError:
+            return pd.read_json(path)
+    raise ValueError(f"Unsupported file format: {path}")
+
+
+def _find_col(df: pd.DataFrame, candidates: list[str]):
+    """Return the first candidate column that exists in dataframe."""
+    cols_lower = {c.lower(): c for c in df.columns}
+    for col in candidates:
+        if col.lower() in cols_lower:
+            return cols_lower[col.lower()]
+    return None
+
+
+def _build_item_text(df: pd.DataFrame, text_cols: list[str]) -> pd.Series:
+    """Combine multiple textual columns into a single model text field."""
+    parts = []
+    for col in text_cols:
+        values = df[col]
+        parts.append(values.fillna("").astype(str))
+
+    text = parts[0]
+    for p in parts[1:]:
+        text = text + " " + p
+    return text.str.replace(r"\s+", " ", regex=True).str.strip()
+
+
+def load_real_amazon_data(data_dir: str,
+                          max_interactions: int = None,
+                          min_user_interactions_for_sampling: int = 5):
+    """
+    Load and map Amazon Reviews 2023 dataset to pipeline schema.
+
+    Required output:
+      interaction_df: [user_id, item_id, rating, timestamp]
+      item_df       : [item_id, text]
+    """
+    base = Path(data_dir)
+    if not base.exists():
+        raise FileNotFoundError(
+            f"Data directory not found: {base}. Put Kaggle files under this folder."
+        )
+
+    supported = {".csv", ".parquet", ".json", ".jsonl"}
+    files = [p for p in base.rglob("*") if p.is_file() and p.suffix.lower() in supported]
+    if not files:
+        raise FileNotFoundError(
+            f"No dataset files found in {base}. Expected CSV/Parquet/JSON/JSONL files."
+        )
+
+    review_df = None
+    meta_df = None
+
+    for p in files:
+        try:
+            df = _read_tabular(p)
+        except Exception:
+            continue
+
+        if df.empty:
+            continue
+
+        user_col = _find_col(df, ["user_id", "reviewerID", "reviewer_id"])
+        item_col = _find_col(df, ["parent_asin", "asin", "item_id"])
+        rating_col = _find_col(df, ["rating", "overall", "stars", "score"])
+
+        if user_col and item_col and rating_col and review_df is None:
+            review_df = df
+            continue
+
+        if item_col and meta_df is None:
+            possible_text_cols = [
+                c for c in df.columns
+                if c.lower() in {
+                    "title", "description", "features", "categories",
+                    "main_category", "store", "brand", "details"
+                }
+            ]
+            if possible_text_cols:
+                meta_df = df
+
+    if review_df is None:
+        raise ValueError(
+            "Could not find review interactions file with user_id/item_id/rating columns."
+        )
+
+    user_col = _find_col(review_df, ["user_id", "reviewerID", "reviewer_id"])
+    item_col = _find_col(review_df, ["parent_asin", "asin", "item_id"])
+    rating_col = _find_col(review_df, ["rating", "overall", "stars", "score"])
+    time_col = _find_col(review_df, ["timestamp", "unixReviewTime", "reviewTime"])
+
+    keep = [user_col, item_col, rating_col]
+    if time_col:
+        keep.append(time_col)
+
+    interaction_df = review_df[keep].copy()
+    interaction_df = interaction_df.rename(columns={
+        user_col: "user_id",
+        item_col: "item_id",
+        rating_col: "rating",
+    })
+
+    if time_col:
+        interaction_df = interaction_df.rename(columns={time_col: "timestamp"})
+        parsed = pd.to_datetime(interaction_df["timestamp"], errors="coerce", utc=True)
+        interaction_df["timestamp"] = parsed
+        if interaction_df["timestamp"].notna().any():
+            interaction_df["timestamp"] = (
+                interaction_df["timestamp"].astype("int64") // 10**9
+            )
+        else:
+            interaction_df["timestamp"] = pd.to_numeric(
+                interaction_df["timestamp"], errors="coerce"
+            )
+
+    interaction_df = interaction_df.dropna(subset=["user_id", "item_id", "rating"])
+    interaction_df["user_id"] = interaction_df["user_id"].astype(str)
+    interaction_df["item_id"] = interaction_df["item_id"].astype(str)
+    interaction_df["rating"] = pd.to_numeric(interaction_df["rating"], errors="coerce")
+    interaction_df = interaction_df.dropna(subset=["rating"])
+
+    if max_interactions is not None and len(interaction_df) > max_interactions:
+        user_counts = interaction_df["user_id"].value_counts()
+        active_users = set(
+            user_counts[user_counts >= min_user_interactions_for_sampling].index
+        )
+        active_df = interaction_df[interaction_df["user_id"].isin(active_users)]
+
+        if len(active_df) >= max_interactions:
+            interaction_df = active_df.sample(max_interactions, random_state=42)
+        else:
+            needed = max_interactions - len(active_df)
+            remaining = interaction_df[~interaction_df["user_id"].isin(active_users)]
+            if needed > 0 and len(remaining) > 0:
+                take_n = min(needed, len(remaining))
+                sampled_remaining = remaining.sample(take_n, random_state=42)
+                interaction_df = pd.concat([active_df, sampled_remaining], ignore_index=True)
+            else:
+                interaction_df = active_df
+
+    if meta_df is not None:
+        meta_item_col = _find_col(meta_df, ["parent_asin", "asin", "item_id"])
+        text_cols = [
+            c for c in meta_df.columns
+            if c.lower() in {
+                "title", "description", "features", "categories",
+                "main_category", "store", "brand", "details"
+            }
+        ]
+
+        item_df = meta_df[[meta_item_col] + text_cols].copy()
+        item_df = item_df.rename(columns={meta_item_col: "item_id"})
+        item_df["item_id"] = item_df["item_id"].astype(str)
+        item_df["text"] = _build_item_text(item_df, text_cols) if text_cols else item_df["item_id"]
+        item_df = item_df[["item_id", "text"]].drop_duplicates("item_id")
+    else:
+        # Build item text from review title/text when separate metadata is unavailable.
+        review_text_cols = [
+            c for c in review_df.columns if c.lower() in {"title", "text"}
+        ]
+
+        if review_text_cols:
+            src = review_df[[item_col] + review_text_cols].copy()
+            src = src.rename(columns={item_col: "item_id"})
+            src["item_id"] = src["item_id"].astype(str)
+
+            agg_cols = {}
+            for c in review_text_cols:
+                agg_cols[c] = lambda s: " ".join(s.dropna().astype(str).head(5))
+
+            grouped = src.groupby("item_id", as_index=False).agg(agg_cols)
+            grouped["text"] = _build_item_text(grouped, review_text_cols)
+            item_df = grouped[["item_id", "text"]]
+        else:
+            item_df = interaction_df[["item_id"]].drop_duplicates().copy()
+            item_df["text"] = item_df["item_id"]
+
+    print(f"[Data] Loaded real dataset from: {base}")
+    print(f"[Data] interactions={len(interaction_df)}, users={interaction_df['user_id'].nunique()}, items={interaction_df['item_id'].nunique()}")
+    print(f"[Data] item metadata rows={len(item_df)}")
+
+    return interaction_df, item_df
 
 
 class AdaptiRecPipeline:
@@ -95,7 +291,8 @@ class AdaptiRecPipeline:
     # FIT
     # ─────────────────────────────────────────────────────
     def fit(self, interaction_df: pd.DataFrame, item_df: pd.DataFrame,
-            text_col: str = "text", rating_col: str = "rating"):
+            text_col: str = "text", rating_col: str = "rating",
+            min_interactions: int = 5):
         """
         Train the full AdaptiRec pipeline.
 
@@ -111,6 +308,7 @@ class AdaptiRecPipeline:
             interaction_df, item_df,
             text_col=text_col,
             rating_col=rating_col,
+            min_interactions=min_interactions,
             tfidf_features=self.tfidf_features
         )
         self.idx2item = {v: k for k, v in self.item2idx.items()}
@@ -431,31 +629,94 @@ def generate_synthetic_data(n_users=500, n_items=300, n_interactions=4000,
 # Entry point
 # ─────────────────────────────────────────────────────────────
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="AdaptiRec pipeline runner")
+    parser.add_argument(
+        "--data-dir",
+        type=str,
+        default="data",
+        help="Folder containing Kaggle Amazon Reviews 2023 files",
+    )
+    parser.add_argument(
+        "--max-interactions",
+        type=int,
+        default=150000,
+        help="Optional cap for interactions to control runtime",
+    )
+    parser.add_argument(
+        "--core-k",
+        type=int,
+        default=3,
+        help="Minimum interactions per user/item for k-core filtering",
+    )
+    parser.add_argument(
+        "--als-epochs",
+        type=int,
+        default=12,
+        help="ALS training epochs",
+    )
+    parser.add_argument(
+        "--mlp-epochs",
+        type=int,
+        default=10,
+        help="Neural meta-aggregator training epochs",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=512,
+        help="Training batch size",
+    )
+    parser.add_argument(
+        "--tfidf-features",
+        type=int,
+        default=2000,
+        help="TF-IDF vocabulary size",
+    )
+    parser.add_argument(
+        "--sampler-min-user-interactions",
+        type=int,
+        default=5,
+        help="Prefer users with at least this many interactions when sub-sampling",
+    )
+    parser.add_argument(
+        "--synthetic",
+        action="store_true",
+        help="Use synthetic demo data instead of real dataset",
+    )
+    args = parser.parse_args()
+
     print("=" * 60)
     print("  AdaptiRec — Full Pipeline Demo")
     print("  Goyal, Verma & Devyani · Chandigarh University")
     print("=" * 60 + "\n")
 
-    # Generate synthetic data (replace with real Amazon Electronics data)
-    print("[Demo] Generating synthetic e-commerce interaction data...")
-    interaction_df, item_df = generate_synthetic_data(
-        n_users=600, n_items=400, n_interactions=6000
-    )
-    print(f"[Demo] {interaction_df['user_id'].nunique()} users, "
-          f"{interaction_df['item_id'].nunique()} items, "
-          f"{len(interaction_df)} interactions\n")
+    if args.synthetic:
+        print("[Demo] Generating synthetic e-commerce interaction data...")
+        interaction_df, item_df = generate_synthetic_data(
+            n_users=600, n_items=400, n_interactions=6000
+        )
+        print(f"[Demo] {interaction_df['user_id'].nunique()} users, "
+              f"{interaction_df['item_id'].nunique()} items, "
+              f"{len(interaction_df)} interactions\n")
+    else:
+        interaction_df, item_df = load_real_amazon_data(
+            data_dir=args.data_dir,
+            max_interactions=args.max_interactions,
+            min_user_interactions_for_sampling=args.sampler_min_user_interactions,
+        )
+        print("")
 
     # Initialise and train pipeline
     pipeline = AdaptiRecPipeline(
-        n_factors=32,       # reduced for demo speed (paper uses 64)
-        emb_dim=16,         # reduced for demo speed (paper uses 32)
-        als_epochs=5,       # reduced for demo speed (paper uses 20)
-        mlp_epochs=3,       # reduced for demo speed (paper uses 50)
-        batch_size=256,
-        tfidf_features=500, # reduced for demo (paper uses 5000)
+        n_factors=64,
+        emb_dim=32,
+        als_epochs=(5 if args.synthetic else args.als_epochs),
+        mlp_epochs=(3 if args.synthetic else args.mlp_epochs),
+        batch_size=(256 if args.synthetic else args.batch_size),
+        tfidf_features=(500 if args.synthetic else args.tfidf_features),
         K=10
     )
-    pipeline.fit(interaction_df, item_df)
+    pipeline.fit(interaction_df, item_df, min_interactions=args.core_k)
 
     # Recommend for a sample user
     sample_user = list(pipeline.user2idx.keys())[0]

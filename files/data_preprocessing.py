@@ -118,7 +118,19 @@ def build_tfidf_matrix(item_df: pd.DataFrame,
         min_df=2,
         sublinear_tf=True,
     )
-    tfidf_matrix = vectorizer.fit_transform(item_df[text_col])
+    try:
+        tfidf_matrix = vectorizer.fit_transform(item_df[text_col])
+    except ValueError as exc:
+        # Sparse or identifier-only text may need min_df=1.
+        if "After pruning, no terms remain" not in str(exc) and "empty vocabulary" not in str(exc):
+            raise
+        vectorizer = TfidfVectorizer(
+            max_features=n_features,
+            ngram_range=(1, 2),
+            min_df=1,
+            sublinear_tf=True,
+        )
+        tfidf_matrix = vectorizer.fit_transform(item_df[text_col])
     return tfidf_matrix, vectorizer
 
 
@@ -205,7 +217,18 @@ def preprocess(interaction_df: pd.DataFrame,
     df = deduplicate(interaction_df)
 
     print("[Preprocessing] Step 2: 5-Core Filtering...")
-    df = five_core_filter(df, min_interactions)
+    current_min = int(min_interactions)
+    df = five_core_filter(df, current_min)
+    while df.empty and current_min > 1:
+        current_min -= 1
+        print(f"[Preprocessing] 5-core produced empty data, retrying with {current_min}-core...")
+        df = five_core_filter(interaction_df.copy(), current_min)
+
+    if df.empty:
+        raise ValueError(
+            "No interactions left after core filtering. "
+            "Use denser data or lower min_interactions."
+        )
 
     print("[Preprocessing] Step 3: Binarisation...")
     df = binarise(df, rating_col)
@@ -217,6 +240,8 @@ def preprocess(interaction_df: pd.DataFrame,
     # Filter items to only those in interaction_df
     valid_items = df["item_id"].unique()
     item_df = item_df[item_df["item_id"].isin(valid_items)].copy()
+    if item_df.empty:
+        raise ValueError("No item metadata rows match filtered interactions.")
     item_df = item_df.set_index("item_id")
 
     # Build TF-IDF
