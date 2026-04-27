@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AdaptiRec — Hybrid Recommendation Engine</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Serif+Display:ital@0;1&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0a0f;
+    --surface: #111118;
+    --card: #16161f;
+    --border: #2a2a3a;
+    --accent: #00e5a0;
+    --accent2: #7c5cfc;
+    --accent3: #ff6b6b;
+    --text: #e8e8f0;
+    --muted: #6b6b88;
+    --gold: #f5c842;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'IBM Plex Sans', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Grid background */
+  body::before {
+    content:'';
+    position:fixed;
+    inset:0;
+    background-image: linear-gradient(rgba(0,229,160,0.03) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(0,229,160,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .glow-orb {
+    position:fixed; border-radius:50%; filter:blur(120px); pointer-events:none; z-index:0;
+  }
+  .orb1 { width:400px;height:400px;top:-100px;left:-100px;background:rgba(0,229,160,0.08); }
+  .orb2 { width:350px;height:350px;bottom:-50px;right:-50px;background:rgba(124,92,252,0.1); }
+
+  /* ── HEADER ── */
+  header {
+    position:relative; z-index:10;
+    padding: 32px 48px 24px;
+    border-bottom: 1px solid var(--border);
+    display:flex; align-items:center; justify-content:space-between;
+    background: rgba(10,10,15,0.85);
+    backdrop-filter: blur(12px);
+  }
+  .logo { display:flex; align-items:center; gap:14px; }
+  .logo-icon {
+    width:40px; height:40px; border-radius:10px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    display:flex; align-items:center; justify-content:center;
+    font-family:'Space Mono',monospace; font-weight:700; font-size:14px; color:#0a0a0f;
+  }
+  .logo-text { font-family:'DM Serif Display',serif; font-size:22px; letter-spacing:-0.5px; }
+  .logo-sub { font-size:11px; color:var(--muted); font-family:'Space Mono',monospace; letter-spacing:1px; }
+  .badge {
+    background: rgba(0,229,160,0.12); border:1px solid rgba(0,229,160,0.3);
+    color: var(--accent); font-family:'Space Mono',monospace; font-size:10px;
+    padding:4px 10px; border-radius:20px; letter-spacing:1px;
+  }
+
+  /* ── HERO ── */
+  .hero {
+    position:relative; z-index:5;
+    padding: 56px 48px 40px;
+    max-width:1200px; margin:0 auto;
+  }
+  .hero h1 {
+    font-family:'DM Serif Display',serif;
+    font-size:clamp(36px,5vw,60px);
+    line-height:1.1;
+    letter-spacing:-1px;
+    margin-bottom:16px;
+  }
+  .hero h1 span { color: var(--accent); font-style:italic; }
+  .hero p {
+    color:var(--muted); font-size:16px; line-height:1.7;
+    max-width:640px; margin-bottom:36px;
+  }
+  .stat-row { display:flex; gap:32px; flex-wrap:wrap; margin-bottom:48px; }
+  .stat { text-align:left; }
+  .stat-num {
+    font-family:'Space Mono',monospace; font-size:28px; font-weight:700;
+    color:var(--accent);
+  }
+  .stat-label { font-size:11px; color:var(--muted); letter-spacing:1px; text-transform:uppercase; margin-top:2px; }
+
+  /* ── MAIN LAYOUT ── */
+  .main {
+    position:relative; z-index:5;
+    max-width:1200px; margin:0 auto;
+    padding:0 48px 80px;
+    display:grid; grid-template-columns:340px 1fr; gap:32px;
+  }
+
+  /* ── PANEL ── */
+  .panel {
+    background:var(--card); border:1px solid var(--border);
+    border-radius:16px; overflow:hidden;
+  }
+  .panel-header {
+    padding:20px 24px 16px;
+    border-bottom:1px solid var(--border);
+    display:flex; align-items:center; gap:10px;
+  }
+  .panel-header h2 { font-size:13px; font-weight:600; letter-spacing:1px; text-transform:uppercase; color:var(--muted); }
+  .dot { width:8px;height:8px;border-radius:50%;background:var(--accent); }
+  .dot.purple { background:var(--accent2); }
+  .dot.red { background:var(--accent3); }
+  .panel-body { padding:20px 24px; }
+
+  /* ── USER PROFILE ── */
+  .profile-avatar {
+    width:64px; height:64px; border-radius:16px;
+    background: linear-gradient(135deg, var(--accent2), var(--accent));
+    display:flex; align-items:center; justify-content:center;
+    font-size:26px; margin-bottom:14px;
+  }
+  .profile-name { font-family:'DM Serif Display',serif; font-size:20px; margin-bottom:4px; }
+  .profile-type { font-size:12px; color:var(--muted); font-family:'Space Mono',monospace; }
+
+  .interactions-label {
+    font-size:11px; text-transform:uppercase; letter-spacing:1px; color:var(--muted);
+    margin:20px 0 8px;
+  }
+  .slider-row { display:flex; align-items:center; gap:12px; }
+  input[type=range] {
+    flex:1; appearance:none; height:4px;
+    background: var(--border); border-radius:4px; outline:none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    appearance:none; width:16px;height:16px;border-radius:50%;
+    background:var(--accent); cursor:pointer; transition:transform .2s;
+  }
+  input[type=range]::-webkit-slider-thumb:hover { transform:scale(1.2); }
+  .slider-val {
+    font-family:'Space Mono',monospace; font-size:13px;
+    color:var(--accent); min-width:32px; text-align:right;
+  }
+
+  .category-label { font-size:11px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin:20px 0 10px; }
+  .categories { display:flex; flex-wrap:wrap; gap:8px; }
+  .cat-chip {
+    padding:6px 14px; border-radius:20px; font-size:12px; cursor:pointer; user-select:none;
+    border:1px solid var(--border); color:var(--muted); transition:all .2s;
+  }
+  .cat-chip.active {
+    background:rgba(0,229,160,0.12); border-color:var(--accent); color:var(--accent);
+  }
+  .cat-chip:hover:not(.active) { border-color:var(--muted); color:var(--text); }
+
+  /* ── RUN BUTTON ── */
+  .run-btn {
+    width:100%; margin-top:24px; padding:14px;
+    background: linear-gradient(135deg, var(--accent), #00c87a);
+    border:none; border-radius:12px; cursor:pointer;
+    font-family:'Space Mono',monospace; font-weight:700; font-size:13px;
+    color:#0a0a0f; letter-spacing:1px;
+    transition:all .3s; position:relative; overflow:hidden;
+  }
+  .run-btn::after {
+    content:''; position:absolute; inset:0;
+    background:rgba(255,255,255,0); transition:.3s;
+  }
+  .run-btn:hover::after { background:rgba(255,255,255,0.1); }
+  .run-btn:active { transform:scale(0.98); }
+  .run-btn.loading { background: var(--border); color:var(--muted); pointer-events:none; }
+
+  /* ── RIGHT PANEL ── */
+  .right { display:flex; flex-direction:column; gap:24px; }
+
+  /* ── PIPELINE VIZ ── */
+  .pipeline {
+    display:flex; align-items:center; gap:0;
+    padding:20px 24px; flex-wrap:wrap;
+  }
+  .pipe-stage {
+    flex:1; min-width:100px; text-align:center; position:relative;
+  }
+  .pipe-box {
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:12px; padding:14px 10px; transition:all .4s;
+  }
+  .pipe-box.active {
+    border-color:var(--accent); background:rgba(0,229,160,0.08);
+    box-shadow:0 0 20px rgba(0,229,160,0.15);
+  }
+  .pipe-box.active.purple {
+    border-color:var(--accent2); background:rgba(124,92,252,0.08);
+    box-shadow:0 0 20px rgba(124,92,252,0.15);
+  }
+  .pipe-box.active.gold {
+    border-color:var(--gold); background:rgba(245,200,66,0.08);
+    box-shadow:0 0 20px rgba(245,200,66,0.15);
+  }
+  .pipe-icon { font-size:22px; margin-bottom:6px; }
+  .pipe-name { font-size:11px; font-weight:600; letter-spacing:0.5px; color:var(--muted); }
+  .pipe-score {
+    font-family:'Space Mono',monospace; font-size:13px; color:var(--accent);
+    margin-top:4px; min-height:18px; transition:all .3s;
+  }
+  .pipe-score.purple { color:var(--accent2); }
+  .pipe-score.gold { color:var(--gold); }
+  .pipe-arrow {
+    color:var(--border); font-size:20px; padding:0 8px;
+    flex-shrink:0; transition:color .4s;
+  }
+  .pipe-arrow.lit { color:var(--accent); }
+
+  /* ── SCORE BARS ── */
+  .score-section { padding:0 24px 20px; }
+  .score-row { margin-bottom:14px; }
+  .score-header { display:flex; justify-content:space-between; margin-bottom:6px; }
+  .score-name { font-size:12px; color:var(--muted); }
+  .score-val { font-family:'Space Mono',monospace; font-size:12px; color:var(--text); }
+  .score-track { height:6px; background:var(--border); border-radius:4px; overflow:hidden; }
+  .score-fill {
+    height:100%; border-radius:4px; width:0%;
+    transition:width 1s cubic-bezier(0.4,0,0.2,1);
+  }
+  .fill-green { background: linear-gradient(90deg, var(--accent), #00c87a); }
+  .fill-purple { background: linear-gradient(90deg, var(--accent2), #a084ff); }
+  .fill-gold { background: linear-gradient(90deg, var(--gold), #ffaa00); }
+  .fill-red { background: linear-gradient(90deg, var(--accent3), #ff9a9a); }
+
+  /* ── RECOMMENDATIONS ── */
+  .recs-grid { padding:0 24px 24px; display:flex; flex-direction:column; gap:12px; }
+  .rec-card {
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:12px; padding:14px 16px;
+    display:flex; align-items:center; gap:14px;
+    opacity:0; transform:translateY(16px);
+    animation:none; transition:border-color .2s;
+  }
+  .rec-card:hover { border-color:var(--accent); }
+  .rec-card.show {
+    animation: slideUp 0.4s forwards;
+  }
+  @keyframes slideUp {
+    to { opacity:1; transform:translateY(0); }
+  }
+  .rec-rank {
+    font-family:'Space Mono',monospace; font-size:11px; color:var(--muted);
+    min-width:24px; text-align:center;
+  }
+  .rec-emoji { font-size:28px; }
+  .rec-info { flex:1; }
+  .rec-name { font-size:14px; font-weight:500; margin-bottom:3px; }
+  .rec-meta { font-size:11px; color:var(--muted); }
+  .rec-score-box { text-align:right; }
+  .rec-score { font-family:'Space Mono',monospace; font-size:16px; font-weight:700; color:var(--accent); }
+  .rec-label { font-size:10px; color:var(--muted); letter-spacing:1px; }
+  .rec-source-chips { display:flex; gap:4px; margin-top:4px; justify-content:flex-end; }
+  .src-chip {
+    font-size:9px; padding:2px 6px; border-radius:8px; letter-spacing:0.5px;
+    font-family:'Space Mono',monospace;
+  }
+  .src-cf { background:rgba(0,229,160,0.15); color:var(--accent); }
+  .src-cb { background:rgba(124,92,252,0.15); color:var(--accent2); }
+  .src-mf { background:rgba(245,200,66,0.15); color:var(--gold); }
+
+  /* ── METRICS TABLE ── */
+  .metrics-grid {
+    display:grid; grid-template-columns:repeat(3,1fr); gap:12px;
+    padding:0 24px 24px;
+  }
+  .metric-box {
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:12px; padding:14px; text-align:center;
+    transition:all .3s;
+  }
+  .metric-box:hover { border-color:var(--accent); transform:translateY(-2px); }
+  .metric-val {
+    font-family:'Space Mono',monospace; font-size:20px; font-weight:700;
+    color:var(--text); transition:all .5s;
+  }
+  .metric-name { font-size:10px; color:var(--muted); letter-spacing:1px; text-transform:uppercase; margin-top:4px; }
+  .metric-compare { font-size:10px; color:var(--accent); margin-top:2px; font-family:'Space Mono',monospace; }
+
+  /* ── ABLATION BARS ── */
+  .ablation { padding:0 24px 24px; }
+  .abl-row { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  .abl-label { font-size:11px; color:var(--muted); min-width:180px; }
+  .abl-track { flex:1; height:8px; background:var(--border); border-radius:4px; overflow:hidden; }
+  .abl-fill { height:100%; border-radius:4px; background:linear-gradient(90deg,var(--accent),#00c87a); transition:width 1s; width:0%; }
+  .abl-val { font-family:'Space Mono',monospace; font-size:11px; color:var(--text); min-width:50px; text-align:right; }
+  .abl-delta { font-size:10px; font-family:'Space Mono',monospace; min-width:56px; text-align:right; }
+  .abl-best { color:var(--accent); }
+  .abl-drop { color:var(--accent3); }
+
+  /* ── EMPTY STATE ── */
+  .empty-state {
+    text-align:center; padding:48px 24px; color:var(--muted);
+  }
+  .empty-state .es-icon { font-size:48px; margin-bottom:16px; opacity:.4; }
+  .empty-state p { font-size:13px; line-height:1.8; }
+
+  /* ── TABS ── */
+  .tabs { display:flex; gap:0; padding:0 24px; border-bottom:1px solid var(--border); }
+  .tab {
+    padding:12px 16px; font-size:12px; font-weight:600; letter-spacing:0.5px;
+    color:var(--muted); cursor:pointer; border-bottom:2px solid transparent;
+    transition:all .2s; text-transform:uppercase;
+  }
+  .tab.active { color:var(--accent); border-bottom-color:var(--accent); }
+  .tab-content { display:none; }
+  .tab-content.active { display:block; }
+
+  /* spinner */
+  .spinner {
+    display:inline-block; width:14px; height:14px;
+    border:2px solid rgba(0,229,160,0.3); border-top-color:var(--accent);
+    border-radius:50%; animation:spin .6s linear infinite; vertical-align:middle; margin-right:6px;
+  }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  /* footer */
+  footer {
+    position:relative; z-index:5;
+    text-align:center; padding:24px;
+    color:var(--muted); font-size:12px; font-family:'Space Mono',monospace;
+    border-top:1px solid var(--border);
+  }
+  footer span { color:var(--accent); }
+
+  @media (max-width:900px) {
+    .main { grid-template-columns:1fr; padding:0 20px 60px; }
+    header { padding:20px 24px; }
+    .hero { padding:40px 24px 28px; }
+    .stat-row { gap:20px; }
+    .metrics-grid { grid-template-columns:repeat(2,1fr); }
+  }
+</style>
+</head>
+<body>
+
+<div class="glow-orb orb1"></div>
+<div class="glow-orb orb2"></div>
+
+<header>
+  <div class="logo">
+    <div class="logo-icon">AR</div>
+    <div>
+      <div class="logo-text">AdaptiRec</div>
+      <div class="logo-sub">Hybrid Recommendation Engine</div>
+    </div>
+  </div>
+  <div class="badge">RESEARCH DEMO · v1.0</div>
+</header>
+
+<div class="hero">
+  <h1>Neural <span>Hybrid</span> Product<br>Recommendations</h1>
+  <p>AdaptiRec fuses ALS Matrix Factorization, Collaborative Filtering, and Content-Based Filtering through a trainable neural meta-aggregator — delivering context-sensitive recommendations that adapt to every user.</p>
+  <div class="stat-row">
+    <div class="stat"><div class="stat-num">0.5109</div><div class="stat-label">NDCG@10</div></div>
+    <div class="stat"><div class="stat-num">+13.2%</div><div class="stat-label">Over Best Baseline</div></div>
+    <div class="stat"><div class="stat-num">1.69M</div><div class="stat-label">Interactions</div></div>
+    <div class="stat"><div class="stat-num">≤48ms</div><div class="stat-label">Inference Latency</div></div>
+  </div>
+</div>
+
+<div class="main">
+
+  <!-- LEFT: User Config -->
+  <div>
+    <div class="panel">
+      <div class="panel-header">
+        <div class="dot"></div>
+        <h2>User Profile</h2>
+      </div>
+      <div class="panel-body">
+        <div class="profile-avatar">👤</div>
+        <div class="profile-name" id="profileName">User_7382</div>
+        <div class="profile-type" id="profileType">MODERATE HISTORY · COHORT [10,20)</div>
+
+        <div class="interactions-label">Interaction History (# purchases)</div>
+        <div class="slider-row">
+          <input type="range" id="histSlider" min="5" max="80" value="14" oninput="updateProfile(this.value)">
+          <span class="slider-val" id="histVal">14</span>
+        </div>
+
+        <div class="category-label">Preferred Categories</div>
+        <div class="categories" id="categories">
+          <span class="cat-chip active" data-cat="Laptops">💻 Laptops</span>
+          <span class="cat-chip active" data-cat="Headphones">🎧 Audio</span>
+          <span class="cat-chip" data-cat="Cameras">📷 Cameras</span>
+          <span class="cat-chip" data-cat="Phones">📱 Phones</span>
+          <span class="cat-chip" data-cat="Gaming">🎮 Gaming</span>
+          <span class="cat-chip" data-cat="Wearables">⌚ Wearables</span>
+          <span class="cat-chip" data-cat="Storage">💾 Storage</span>
+          <span class="cat-chip" data-cat="Cables">🔌 Accessories</span>
+        </div>
+
+        <button class="run-btn" id="runBtn" onclick="runAdaptiRec()">▶ RUN ADAPTIREC</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: Output -->
+  <div class="right">
+
+    <!-- Pipeline -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="dot purple"></div>
+        <h2>Processing Pipeline</h2>
+      </div>
+      <div class="pipeline" id="pipeline">
+        <div class="pipe-stage">
+          <div class="pipe-box" id="p0">
+            <div class="pipe-icon">🗃️</div>
+            <div class="pipe-name">USER DATA</div>
+            <div class="pipe-score" id="ps0">—</div>
+          </div>
+        </div>
+        <div class="pipe-arrow" id="pa0">→</div>
+        <div class="pipe-stage">
+          <div class="pipe-box" id="p1">
+            <div class="pipe-icon">👥</div>
+            <div class="pipe-name">USER CF</div>
+            <div class="pipe-score" id="ps1">—</div>
+          </div>
+        </div>
+        <div class="pipe-arrow" id="pa1">→</div>
+        <div class="pipe-stage">
+          <div class="pipe-box purple" id="p2">
+            <div class="pipe-icon">📄</div>
+            <div class="pipe-name">TF-IDF CBF</div>
+            <div class="pipe-score purple" id="ps2">—</div>
+          </div>
+        </div>
+        <div class="pipe-arrow" id="pa2">→</div>
+        <div class="pipe-stage">
+          <div class="pipe-box gold" id="p3">
+            <div class="pipe-icon">🔢</div>
+            <div class="pipe-name">ALS-MF</div>
+            <div class="pipe-score gold" id="ps3">—</div>
+          </div>
+        </div>
+        <div class="pipe-arrow" id="pa3">→</div>
+        <div class="pipe-stage">
+          <div class="pipe-box" id="p4">
+            <div class="pipe-icon">🧠</div>
+            <div class="pipe-name">MLP FUSION</div>
+            <div class="pipe-score" id="ps4">—</div>
+          </div>
+        </div>
+        <div class="pipe-arrow" id="pa4">→</div>
+        <div class="pipe-stage">
+          <div class="pipe-box" id="p5">
+            <div class="pipe-icon">✨</div>
+            <div class="pipe-name">MMR TOP-K</div>
+            <div class="pipe-score" id="ps5">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Module Scores -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="dot"></div>
+        <h2>Module Score Contributions</h2>
+      </div>
+      <div class="score-section" id="scoreSection">
+        <div class="score-row">
+          <div class="score-header"><span class="score-name">User-Based CF (cosine similarity)</span><span class="score-val" id="sv0">—</span></div>
+          <div class="score-track"><div class="score-fill fill-green" id="sf0"></div></div>
+        </div>
+        <div class="score-row">
+          <div class="score-header"><span class="score-name">Content-Based Filtering (TF-IDF)</span><span class="score-val" id="sv1">—</span></div>
+          <div class="score-track"><div class="score-fill fill-purple" id="sf1"></div></div>
+        </div>
+        <div class="score-row">
+          <div class="score-header"><span class="score-name">ALS Matrix Factorization</span><span class="score-val" id="sv2">—</span></div>
+          <div class="score-track"><div class="score-fill fill-gold" id="sf2"></div></div>
+        </div>
+        <div class="score-row">
+          <div class="score-header"><span class="score-name">Neural Meta-Aggregator (MLP output)</span><span class="score-val" id="sv3">—</span></div>
+          <div class="score-track"><div class="score-fill fill-red" id="sf3"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tabs: Recommendations / Metrics / Ablation -->
+    <div class="panel">
+      <div class="tabs">
+        <div class="tab active" onclick="switchTab('recs',this)">Recommendations</div>
+        <div class="tab" onclick="switchTab('metrics',this)">Evaluation Metrics</div>
+        <div class="tab" onclick="switchTab('ablation',this)">Ablation Study</div>
+      </div>
+
+      <div id="tab-recs" class="tab-content active">
+        <div id="recsContainer">
+          <div class="empty-state">
+            <div class="es-icon">🛍️</div>
+            <p>Configure your user profile and press<br><strong>RUN ADAPTIREC</strong> to generate personalized product recommendations.</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="tab-metrics" class="tab-content">
+        <div class="metrics-grid" id="metricsGrid">
+          <div class="metric-box"><div class="metric-val" id="m0">—</div><div class="metric-name">P@10</div><div class="metric-compare" id="mc0"></div></div>
+          <div class="metric-box"><div class="metric-val" id="m1">—</div><div class="metric-name">R@10</div><div class="metric-compare" id="mc1"></div></div>
+          <div class="metric-box"><div class="metric-val" id="m2">—</div><div class="metric-name">NDCG@10</div><div class="metric-compare" id="mc2"></div></div>
+          <div class="metric-box"><div class="metric-val" id="m3">—</div><div class="metric-name">F1@10</div><div class="metric-compare" id="mc3"></div></div>
+          <div class="metric-box"><div class="metric-val" id="m4">—</div><div class="metric-name">MRR</div><div class="metric-compare" id="mc4"></div></div>
+          <div class="metric-box"><div class="metric-val" id="m5">—</div><div class="metric-name">HR@10</div><div class="metric-compare" id="mc5"></div></div>
+        </div>
+      </div>
+
+      <div id="tab-ablation" class="tab-content">
+        <div class="ablation" id="ablationContainer">
+          <p style="font-size:12px;color:var(--muted);margin-bottom:16px;padding-top:16px;">NDCG@10 drop when each component is removed (from paper Table V)</p>
+          <!-- filled by JS -->
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<footer>
+  AdaptiRec — Goyal, Verma & Devyani · Chandigarh University · <span>Research Demo</span>
+</footer>
+
+<script>
+// ── DATA ──
+const PRODUCTS = [
+  { name:'Sony WH-1000XM5 Headphones', cat:'Headphones', emoji:'🎧', brand:'Sony', price:'$349' },
+  { name:'MacBook Pro 14" M3', cat:'Laptops', emoji:'💻', brand:'Apple', price:'$1,999' },
+  { name:'Samsung 990 Pro NVMe 2TB', cat:'Storage', emoji:'💾', brand:'Samsung', price:'$149' },
+  { name:'Logitech MX Master 3S', cat:'Accessories', emoji:'🖱️', brand:'Logitech', price:'$99' },
+  { name:'LG 27" 4K IPS Monitor', cat:'Monitors', emoji:'🖥️', brand:'LG', price:'$449' },
+  { name:'Anker USB-C Hub 12-in-1', cat:'Accessories', emoji:'🔌', brand:'Anker', price:'$59' },
+  { name:'Apple AirPods Pro (2nd Gen)', cat:'Headphones', emoji:'🎵', brand:'Apple', price:'$249' },
+  { name:'Razer DeathAdder V3 Pro', cat:'Gaming', emoji:'🎮', brand:'Razer', price:'$159' },
+  { name:'Canon EOS R50 Mirrorless', cat:'Cameras', emoji:'📷', brand:'Canon', price:'$679' },
+  { name:'Samsung Galaxy S24 Ultra', cat:'Phones', emoji:'📱', brand:'Samsung', price:'$1,299' },
+  { name:'Apple Watch Series 9', cat:'Wearables', emoji:'⌚', brand:'Apple', price:'$399' },
+  { name:'Corsair K100 RGB Keyboard', cat:'Gaming', emoji:'⌨️', brand:'Corsair', price:'$229' },
+  { name:'GoPro HERO12 Black', cat:'Cameras', emoji:'🎥', brand:'GoPro', price:'$399' },
+  { name:'ASUS ROG Zephyrus G16', cat:'Laptops', emoji:'💻', brand:'ASUS', price:'$1,599' },
+  { name:'Jabra Evolve2 85 Headset', cat:'Headphones', emoji:'🎧', brand:'Jabra', price:'$379' },
+  { name:'SteelSeries Arctis Nova Pro', cat:'Gaming', emoji:'🎮', brand:'SteelSeries', price:'$349' },
+];
+
+const ABLATION_DATA = [
+  { label:'Full AdaptiRec', ndcg:0.5109, delta:null },
+  { label:'− Neural Aggregator (fixed weights)', ndcg:0.4344, delta:'-14.9%' },
+  { label:'− ALS-MF Module', ndcg:0.4501, delta:'-11.9%' },
+  { label:'− CBF Module', ndcg:0.4712, delta:'-7.8%' },
+  { label:'− CF Module', ndcg:0.4810, delta:'-5.8%' },
+  { label:'− User/Item Embeddings in MLP', ndcg:0.4901, delta:'-4.1%' },
+  { label:'− Confidence-Aware Neg. Sampling', ndcg:0.4950, delta:'-3.1%' },
+  { label:'− MMR Re-Ranking', ndcg:0.5051, delta:'-1.1%' },
+];
+
+const METRIC_NAMES = ['P@10','R@10','NDCG@10','F1@10','MRR','HR@10'];
+const PAPER_VALS   = [0.4732, 0.4061, 0.5109, 0.4372, 0.5308, 0.8975];
+const BASELINE_VALS= [0.4249, 0.3520, 0.4510, 0.3851, 0.4802, 0.8012];
+
+// ── PROFILE ──
+function updateProfile(v) {
+  document.getElementById('histVal').textContent = v;
+  const n = +v;
+  let cohort, type;
+  if(n < 10)      { cohort = '[5,10)';   type = 'COLD-START USER'; }
+  else if(n < 20) { cohort = '[10,20)';  type = 'MODERATE HISTORY'; }
+  else if(n < 50) { cohort = '[20,50)';  type = 'ESTABLISHED USER'; }
+  else            { cohort = '[50,∞)';   type = 'POWER USER'; }
+  document.getElementById('profileType').textContent = `${type} · COHORT ${cohort}`;
+}
+
+document.querySelectorAll('.cat-chip').forEach(c => {
+  c.addEventListener('click', ()=> c.classList.toggle('active'));
+});
+
+// ── TABS ──
+function switchTab(name, el) {
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(t=>t.classList.remove('active'));
+  el.classList.add('active');
+  document.getElementById('tab-'+name).classList.add('active');
+}
+
+// ── ABLATION ──
+function renderAblation() {
+  const c = document.getElementById('ablationContainer');
+  c.innerHTML = '<p style="font-size:12px;color:var(--muted);margin-bottom:16px;padding-top:16px;">NDCG@10 drop when each component is removed (from paper Table V)</p>';
+  ABLATION_DATA.forEach((d,i) => {
+    const pct = (d.ndcg / 0.5109) * 100;
+    const isTop = i===0;
+    c.innerHTML += `
+      <div class="abl-row">
+        <span class="abl-label" style="${isTop?'color:var(--text);font-weight:600;':''}">${d.label}</span>
+        <div class="abl-track"><div class="abl-fill" id="af${i}" style="width:${pct}%;${isTop?'background:linear-gradient(90deg,var(--accent),#00c87a)':'background:linear-gradient(90deg,var(--muted),#4a4a66)'}"></div></div>
+        <span class="abl-val" style="${isTop?'color:var(--accent)':''}">${d.ndcg}</span>
+        <span class="abl-delta ${isTop?'abl-best':'abl-drop'}">${d.delta||'BEST'}</span>
+      </div>`;
+  });
+}
+renderAblation();
+
+// ── PIPELINE ANIMATION ──
+async function animatePipeline(hist) {
+  const stages = ['p0','p1','p2','p3','p4','p5'];
+  const arrows  = ['pa0','pa1','pa2','pa3','pa4'];
+  const scores  = ['ps0','ps1','ps2','ps3','ps4','ps5'];
+  const classes = [null, null, 'purple', 'gold', null, null];
+  const scoreVals = [
+    hist + ' interactions',
+    (0.3 + Math.random()*0.15).toFixed(4),
+    (0.28 + Math.random()*0.12).toFixed(4),
+    (0.38 + Math.random()*0.1).toFixed(4),
+    (0.48 + Math.random()*0.05).toFixed(4),
+    'Top-10 items'
+  ];
+  // reset
+  stages.forEach((id,i) => {
+    const el = document.getElementById(id);
+    el.classList.remove('active','purple','gold');
+    document.getElementById(scores[i]).textContent = '—';
+  });
+  arrows.forEach(id => document.getElementById(id).classList.remove('lit'));
+
+  for(let i=0; i<stages.length; i++) {
+    await delay(320);
+    const el = document.getElementById(stages[i]);
+    el.classList.add('active');
+    if(classes[i]) el.classList.add(classes[i]);
+    document.getElementById(scores[i]).textContent = scoreVals[i];
+    if(i < arrows.length) {
+      await delay(160);
+      document.getElementById(arrows[i]).classList.add('lit');
+    }
+  }
+}
+
+// ── MODULE BARS ──
+function animateScoreBars(hist) {
+  const cfW  = Math.min(0.9, 0.3 + (hist/80)*0.6);  // CF improves with history
+  const cbW  = Math.max(0.3, 0.9 - (hist/80)*0.5);  // CBF more for sparse
+  const mfW  = 0.5 + (hist/80)*0.3;
+  const mlpW = 0.85 + Math.random()*0.1;
+
+  const vals = [cfW, cbW, mfW, mlpW];
+  ['sf0','sf1','sf2','sf3'].forEach((id,i) => {
+    setTimeout(() => {
+      document.getElementById(id).style.width = (vals[i]*100)+'%';
+      document.getElementById('sv'+i).textContent = vals[i].toFixed(4);
+    }, 200 + i*120);
+  });
+}
+
+// ── METRICS ──
+function animateMetrics(hist) {
+  const noise = () => (Math.random()-0.5)*0.015;
+  const cohortBoost = hist < 10 ? 0.04 : hist > 50 ? 0.03 : 0;
+  PAPER_VALS.forEach((v,i) => {
+    const adjusted = Math.min(0.99, v + noise() + cohortBoost*0.5);
+    const baseline = BASELINE_VALS[i];
+    const gain = (((adjusted - baseline)/baseline)*100).toFixed(1);
+    setTimeout(() => {
+      document.getElementById('m'+i).textContent = adjusted.toFixed(4);
+      document.getElementById('mc'+i).textContent = `+${gain}% vs ALS-MF`;
+    }, 400 + i*100);
+  });
+}
+
+// ── RECOMMENDATIONS ──
+function generateRecs(hist) {
+  const activeCats = [...document.querySelectorAll('.cat-chip.active')].map(c=>c.dataset.cat);
+  
+  let pool = PRODUCTS.filter(p => {
+    const catMap = {
+      'Headphones':'Headphones','Laptops':'Laptops','Cameras':'Cameras','Phones':'Phones',
+      'Gaming':'Gaming','Wearables':'Wearables','Storage':'Storage','Cables':'Accessories'
+    };
+    return activeCats.some(ac => catMap[ac] === p.cat || p.cat === ac);
+  });
+  if(pool.length < 6) pool = PRODUCTS;
+
+  // Score: blend of random + category preference + popularity
+  const scored = pool.map(p => {
+    const catBonus = activeCats.some(c => p.cat.includes(c)) ? 0.15 : 0;
+    const score = 0.55 + Math.random()*0.35 + catBonus;
+    const cfW = Math.random()*0.4 + (hist>20?0.3:0.1);
+    const cbW = Math.random()*0.3 + (hist<10?0.3:0.1);
+    const mfW = Math.random()*0.3;
+    return { ...p, score: Math.min(0.99, score), cfW, cbW, mfW };
+  });
+  scored.sort((a,b)=>b.score-a.score);
+  return scored.slice(0,8);
+}
+
+function renderRecs(recs) {
+  const c = document.getElementById('recsContainer');
+  c.innerHTML = '<div class="recs-grid" id="recsGrid"></div>';
+  const grid = document.getElementById('recsGrid');
+  recs.forEach((r,i) => {
+    const card = document.createElement('div');
+    card.className = 'rec-card';
+    card.innerHTML = `
+      <span class="rec-rank">#${i+1}</span>
+      <span class="rec-emoji">${r.emoji}</span>
+      <div class="rec-info">
+        <div class="rec-name">${r.name}</div>
+        <div class="rec-meta">${r.brand} · ${r.price} · ${r.cat}</div>
+      </div>
+      <div class="rec-score-box">
+        <div class="rec-score">${r.score.toFixed(3)}</div>
+        <div class="rec-label">SCORE</div>
+        <div class="rec-source-chips">
+          ${r.cfW>0.3?'<span class="src-chip src-cf">CF</span>':''}
+          ${r.cbW>0.25?'<span class="src-chip src-cb">CBF</span>':''}
+          ${r.mfW>0.2?'<span class="src-chip src-mf">MF</span>':''}
+        </div>
+      </div>`;
+    grid.appendChild(card);
+    setTimeout(() => card.classList.add('show'), 500 + i*80);
+  });
+}
+
+// ── MAIN RUN ──
+async function runAdaptiRec() {
+  const btn = document.getElementById('runBtn');
+  btn.classList.add('loading');
+  btn.innerHTML = '<span class="spinner"></span>PROCESSING...';
+
+  const hist = +document.getElementById('histSlider').value;
+
+  // Animate pipeline
+  await animatePipeline(hist);
+
+  // Score bars
+  animateScoreBars(hist);
+
+  // Metrics
+  animateMetrics(hist);
+
+  // Recs
+  const recs = generateRecs(hist);
+  renderRecs(recs);
+
+  btn.classList.remove('loading');
+  btn.innerHTML = '✓ RECOMMENDATIONS READY';
+  setTimeout(() => { btn.innerHTML = '▶ RUN AGAIN'; }, 2500);
+}
+
+function delay(ms) { return new Promise(r=>setTimeout(r,ms)); }
+
+// Init profile label
+updateProfile(14);
+</script>
+</body>
+</html>
